@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:16
+    container_name: finguard-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-finguard}
+      POSTGRES_USER: ${POSTGRES_USER:-finguard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_only}
+    ports:
+      - "5432:5432"
+    volumes:
+      - finguard_pgdata:/var/lib/postgresql/data
+
+volumes:
+  finguard_pgdata:
