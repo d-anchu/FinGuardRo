@@ -3,9 +3,11 @@ import { QRCodeSVG } from 'qrcode.react';
 import { AccountBalances } from './components/AccountBalances';
 import { StatusPill, StepRow } from './components/StatusPill';
 import { PhonePeMobileScreen } from './components/PhonePeMobileScreen';
+import { KycPortal } from './components/KycPortal';
+import { ComplianceAdmin } from './components/ComplianceAdmin';
 import { BrandIcon, ArrowRightIcon, RefreshIcon, ShieldCheckIcon } from './components/Icons';
-import { DEFAULT_RECIPIENT, INITIAL_ACCOUNT1_INR } from './types';
-import type { FxQuote, PaymentRecord, TxDetails } from './types';
+import { DEFAULT_DEMO_USER_ID, DEFAULT_RECIPIENT, INITIAL_ACCOUNT1_INR } from './types';
+import type { FxQuote, KycStatusResponse, PaymentRecord, TxDetails } from './types';
 
 export function App() {
   const path = window.location.pathname;
@@ -17,7 +19,9 @@ export function App() {
 }
 
 function MainPaymentApp() {
-  const [tab, setTab] = useState<'send' | 'history'>('send');
+  const [tab, setTab] = useState<'send' | 'history' | 'kyc' | 'admin'>('send');
+  const [demoUserId] = useState<string>(DEFAULT_DEMO_USER_ID);
+  const [kycStatus, setKycStatus] = useState<KycStatusResponse | null>(null);
 
   // Account 1 — demo INR wallet (sender)
   const [account1Inr, setAccount1Inr] = useState<number>(INITIAL_ACCOUNT1_INR);
@@ -102,6 +106,7 @@ function MainPaymentApp() {
         headers: {
           'Content-Type': 'application/json',
           'Idempotency-Key': generateIdempotencyKey(),
+          'X-Demo-User-Id': demoUserId,
         },
         body: JSON.stringify({
           amountInr: Number(amountInr),
@@ -114,6 +119,9 @@ function MainPaymentApp() {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        if (res.status === 403) {
+          throw new Error(err.message || 'KYC approval required before sending payments. Open the KYC tab to verify.');
+        }
         throw new Error(err.message || err.error || `Server error (${res.status})`);
       }
 
@@ -129,9 +137,24 @@ function MainPaymentApp() {
     }
   };
 
+  const fetchKycStatus = async () => {
+    try {
+      const res = await fetch('/api/kyc/status', {
+        headers: { 'X-Demo-User-Id': demoUserId },
+      });
+      if (res.ok) {
+        setKycStatus(await res.json());
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   const fetchHistory = async () => {
     try {
-      const res = await fetch('/api/payments');
+      const res = await fetch('/api/payments', {
+        headers: { 'X-Demo-User-Id': demoUserId },
+      });
       if (res.ok) {
         const data = await res.json();
         setPayments(data);
@@ -145,6 +168,7 @@ function MainPaymentApp() {
     fetchBalance(DEFAULT_RECIPIENT);
     fetchQuote();
     fetchHistory();
+    fetchKycStatus();
     fetch('/api/payments/mock/host-info')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
@@ -251,6 +275,27 @@ function MainPaymentApp() {
             >
               Activity
             </button>
+            <button
+              onClick={() => {
+                setTab('kyc');
+                setActivePayment(null);
+                fetchKycStatus();
+              }}
+              style={tab === 'kyc' ? s.navTabActive : s.navTab}
+              className="fg-btn"
+            >
+              KYC
+            </button>
+            <button
+              onClick={() => {
+                setTab('admin');
+                setActivePayment(null);
+              }}
+              style={tab === 'admin' ? s.navTabActive : s.navTab}
+              className="fg-btn"
+            >
+              Compliance
+            </button>
           </nav>
         </div>
       </header>
@@ -299,13 +344,50 @@ function MainPaymentApp() {
                 <h2 style={s.cardTitle}>International Transfer</h2>
                 <p style={s.cardSub}>INR → USDC via Polygon blockchain</p>
               </div>
-              <div style={s.kycBadge}>
+              <button
+                type="button"
+                onClick={() => setTab('kyc')}
+                style={{
+                  ...s.kycBadge,
+                  border: 'none',
+                  cursor: 'pointer',
+                  backgroundColor: kycStatus?.status === 'APPROVED' ? undefined : '#fef3c7',
+                  color: kycStatus?.status === 'APPROVED' ? undefined : '#92400e',
+                }}
+              >
                 <ShieldCheckIcon size={13} />
-                <span>KYC Verified</span>
-              </div>
+                <span>
+                  {kycStatus?.status === 'APPROVED'
+                    ? 'KYC Verified'
+                    : `KYC: ${kycStatus?.status ?? 'NOT_STARTED'}`}
+                </span>
+              </button>
             </div>
 
-            {errorMsg && <div style={s.errorBanner}>{errorMsg}</div>}
+            {errorMsg && (
+              <div style={s.errorBanner}>
+                <span>{errorMsg}</span>
+                {kycStatus?.status !== 'APPROVED' && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('kyc')}
+                    style={{
+                      marginLeft: 10,
+                      padding: '4px 10px',
+                      borderRadius: 6,
+                      border: 'none',
+                      backgroundColor: '#991b1b',
+                      color: '#ffffff',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Verify KYC →
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* FROM → TO row */}
             <div style={s.fromToRow}>
@@ -648,6 +730,21 @@ function MainPaymentApp() {
               </div>
             )}
           </div>
+        )}
+
+        {/* ── KYC VERIFICATION ── */}
+        {tab === 'kyc' && (
+          <KycPortal
+            userId={demoUserId}
+            kycStatus={kycStatus}
+            onRefresh={fetchKycStatus}
+            onGoToSend={() => setTab('send')}
+          />
+        )}
+
+        {/* ── COMPLIANCE ADMIN (KYC & AML) ── */}
+        {tab === 'admin' && (
+          <ComplianceAdmin onCaseUpdated={fetchKycStatus} />
         )}
       </main>
     </div>

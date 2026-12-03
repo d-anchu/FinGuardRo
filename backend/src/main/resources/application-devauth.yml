@@ -1,0 +1,5 @@
+# DEV ONLY: real KYC/AML engine with the demo-header auth filter (no Supabase yet).
+finguard:
+  compliance:
+    storage-key: ZmluZ3VhcmQtZGV2LW9ubHkta2V5LTMyYnl0ZXMhISE=   # 32 bytes, public in git: never use outside dev
+    seed-sample-watchlist: true

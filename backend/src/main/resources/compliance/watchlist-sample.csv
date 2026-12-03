@@ -1,0 +1,6 @@
+list_type,name,aliases,date_of_birth,country,source,category,detail
+SANCTIONS,Ivan Petrovich Volkov,Ivan Volkoff|Ivan P. Volkov,1970-05-05,RU,SAMPLE,SANCTIONS,FICTIONAL TEST ENTRY - not a real person
+SANCTIONS,Acme Shadow Trading,,,,SAMPLE,SANCTIONS,FICTIONAL TEST ENTRY
+PEP,Rajesh Kumar Verma,Rajesh K. Verma,,IN,SAMPLE,PEP,FICTIONAL TEST ENTRY - state minister (fictional)
+PEP,Elena Markovic,,1965-02-11,RS,SAMPLE,PEP,FICTIONAL TEST ENTRY
+ADVERSE_MEDIA,Sunil Bhandari,Sunil B. Bhandari,1981-09-09,IN,SAMPLE,FRAUD,FICTIONAL TEST ENTRY - reported in fraud investigation (fictional)

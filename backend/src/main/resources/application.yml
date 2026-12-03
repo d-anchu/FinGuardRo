@@ -12,5 +12,25 @@ spring:
   flyway:
     enabled: true
 
+  servlet:
+    multipart:
+      max-file-size: 6MB
+      max-request-size: 7MB
+
 server:
   port: ${SERVER_PORT:8080}
+
+finguard:
+  compliance:
+    storage-key: ${KYC_STORAGE_KEY:}            # base64, 32 bytes: openssl rand -base64 32
+    storage-dir: ${KYC_STORAGE_DIR:./data/kyc-docs}
+    tessdata-path: ${TESSDATA_PATH:}            # folder containing eng.traineddata
+    ocr-language: eng
+    ocr-min-confidence: 65
+    auto-approve-max-risk: LOW                  # LOW | MEDIUM: highest risk that may be approved without a human
+    high-risk-countries: KP,IR,MM               # FATF call-for-action list: maintain this
+    elevated-countries: ""
+    aml-potential-threshold: 0.85
+    aml-strong-threshold: 0.93
+    rescreen-cron: "0 0 2 * * *"
+    seed-sample-watchlist: false

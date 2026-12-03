@@ -17,3 +17,7 @@ contracts/cache/
 .idea/
 *.log
 .DS_Store
+
+# KYC encrypted document store
+backend/data/
+data/kyc-docs/

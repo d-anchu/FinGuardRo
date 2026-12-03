@@ -53,13 +53,16 @@ public class SecurityConfig {
                     "/api/wallet/**",
                     "/api/usdc/**",
                     "/api/demo/**",
-                    "/api/health"
+                    "/api/health",
+                    "/error"
                 ).permitAll()
+                .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
             );
 
         // In mockkyc dev mode, supply a default demo user UUID when no JWT token is sent
-        if (Arrays.asList(env.getActiveProfiles()).contains("mockkyc")) {
+        var profiles = Arrays.asList(env.getActiveProfiles());
+        if (profiles.contains("mockkyc") || profiles.contains("devauth")) {
             http.addFilterBefore(new OncePerRequestFilter() {
                 @Override
                 protected void doFilterInternal(
@@ -72,11 +75,11 @@ public class SecurityConfig {
                         if (demoUserId == null || demoUserId.isBlank()) {
                             demoUserId = "11111111-1111-1111-1111-111111111111";
                         }
-                        var auth = new UsernamePasswordAuthenticationToken(
-                            demoUserId,
-                            null,
-                            List.of(new SimpleGrantedAuthority("ROLE_USER"))
-                        );
+                        // DEV ONLY: "X-Demo-Role: ADMIN" unlocks /api/admin/**. Replace with the Supabase JWT role claim.
+                        List<SimpleGrantedAuthority> roles = "ADMIN".equalsIgnoreCase(request.getHeader("X-Demo-Role"))
+                            ? List.of(new SimpleGrantedAuthority("ROLE_USER"), new SimpleGrantedAuthority("ROLE_ADMIN"))
+                            : List.of(new SimpleGrantedAuthority("ROLE_USER"));
+                        var auth = new UsernamePasswordAuthenticationToken(demoUserId, null, roles);
                         SecurityContextHolder.getContext().setAuthentication(auth);
                     }
                     filterChain.doFilter(request, response);
