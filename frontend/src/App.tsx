@@ -1,35 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-
-const DEFAULT_RECIPIENT = '0xB774B2443eBFDC942C8F7760Bf1f6cd54D47e3fA';
-
-interface FxQuote {
-  id: string;
-  rate: number;
-  source: string;
-  expiresAt: string;
-}
-
-interface PaymentRecord {
-  id: string;
-  reference: string;
-  status: string;
-  amountInr: number;
-  purpose: string;
-  walletAddress: string;
-  qr?: { payload: string; expiresAt: string };
-  createdAt: string;
-  paidAt?: string;
-}
-
-interface TxDetails {
-  txHash?: string;
-  usdcAmount?: number;
-  exchangeRate?: number;
-  blockchainStatus?: string;
-  blockNumber?: number;
-  error?: string;
-}
+import { AccountBalances } from './components/AccountBalances';
+import { StatusPill, StepRow } from './components/StatusPill';
+import { PhonePeMobileScreen } from './components/PhonePeMobileScreen';
+import { BrandIcon, ArrowRightIcon, RefreshIcon, ShieldCheckIcon } from './components/Icons';
+import { DEFAULT_RECIPIENT, INITIAL_ACCOUNT1_INR } from './types';
+import type { FxQuote, PaymentRecord, TxDetails } from './types';
 
 export function App() {
   const path = window.location.pathname;
@@ -40,12 +16,14 @@ export function App() {
   return <MainPaymentApp />;
 }
 
-/* ============================================================================
-   1. MAIN PAYMENT APP (Clean, Simple Balance + Send + Live Tracking)
-   ============================================================================ */
 function MainPaymentApp() {
   const [tab, setTab] = useState<'send' | 'history'>('send');
-  const [balance, setBalance] = useState<string>('0.00');
+
+  // Account 1 — demo INR wallet (sender)
+  const [account1Inr, setAccount1Inr] = useState<number>(INITIAL_ACCOUNT1_INR);
+
+  // Account 2 — on-chain USDC wallet (recipient)
+  const [account2Usdc, setAccount2Usdc] = useState<string>('0.00');
   const [loadingBalance, setLoadingBalance] = useState<boolean>(false);
 
   // Send Form State
@@ -62,7 +40,6 @@ function MainPaymentApp() {
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [lanIp, setLanIp] = useState<string>('');
 
-  // Fetch live wallet balance
   const fetchBalance = async (addr = recipient) => {
     if (!addr || !addr.startsWith('0x') || addr.length !== 42) return;
     setLoadingBalance(true);
@@ -70,16 +47,15 @@ function MainPaymentApp() {
       const res = await fetch(`/api/wallet/balance?address=${addr}`);
       if (res.ok) {
         const data = await res.json();
-        setBalance(Number(data.balanceUsdc || 0).toFixed(2));
+        setAccount2Usdc(Number(data.balanceUsdc || 0).toFixed(2));
       }
     } catch {
-      // ignore transient network errors
+      // ignore transient errors
     } finally {
       setLoadingBalance(false);
     }
   };
 
-  // Fetch live FX quote
   const fetchQuote = async (inr = amountInr || '10000') => {
     try {
       const res = await fetch(`/api/fx/quote?amountInr=${encodeURIComponent(inr)}`);
@@ -96,7 +72,7 @@ function MainPaymentApp() {
         return normalized;
       }
     } catch {
-      // ignore transient network errors
+      // ignore
     }
     return null;
   };
@@ -117,7 +93,7 @@ function MainPaymentApp() {
       if (!currentQuote || !currentQuote.id) {
         currentQuote = await fetchQuote(amountInr);
         if (!currentQuote || !currentQuote.id) {
-          throw new Error('Could not fetch FX quote');
+          throw new Error('Could not fetch FX quote. Please try again.');
         }
       }
 
@@ -145,14 +121,14 @@ function MainPaymentApp() {
       setActivePayment(created);
       setActiveTx(null);
       fetchHistory();
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Could not initiate payment');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Could not initiate payment';
+      setErrorMsg(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  // Fetch payment history
   const fetchHistory = async () => {
     try {
       const res = await fetch('/api/payments');
@@ -186,7 +162,7 @@ function MainPaymentApp() {
         if (res.ok) {
           const updated: PaymentRecord = await res.json();
           setActivePayment(updated);
-          if (['CHAIN_SUBMITTED', 'COMPLETED', 'CHAIN_FAILED'].includes(updated.status)) {
+          if (['USDC_ALLOCATED', 'CHAIN_SUBMITTED', 'COMPLETED', 'CHAIN_FAILED'].includes(updated.status)) {
             const txRes = await fetch(`/api/usdc/transactions/${updated.id}`);
             if (txRes.ok) {
               const txJson = await txRes.json();
@@ -196,6 +172,7 @@ function MainPaymentApp() {
           if (updated.status === 'COMPLETED') {
             fetchBalance(updated.walletAddress);
             fetchHistory();
+            clearInterval(interval); // stop polling once fully settled
           }
         }
       } catch {
@@ -205,7 +182,6 @@ function MainPaymentApp() {
     return () => clearInterval(interval);
   }, [activePayment]);
 
-  // Resolve relative /pay/mock/<token> for laptop new-tab vs phone Wi-Fi QR
   const resolvePayPath = (rawPayload?: string) => {
     if (!rawPayload) return '';
     if (rawPayload.startsWith('/')) return rawPayload;
@@ -241,30 +217,37 @@ function MainPaymentApp() {
     quote && Number(amountInr) > 0 ? (Number(amountInr) / quote.rate).toFixed(2) : '0.00';
 
   return (
-    <div style={styles.page}>
-      {/* Top Navigation Bar */}
-      <header style={styles.navbar}>
-        <div style={styles.navInner}>
-          <div style={styles.brand}>
-            <div style={styles.brandLogo}>F</div>
-            <span style={styles.brandName}>FinGuard Pay</span>
+    <div style={s.page}>
+      {/* ── TOP NAVIGATION BAR ── */}
+      <header style={s.navbar}>
+        <div style={s.navInner}>
+          <div style={s.brand}>
+            <div style={s.brandLogo}>
+              <BrandIcon size={18} />
+            </div>
+            <span style={s.brandName} className="font-display">
+              FinGuard Pay
+            </span>
+            <span style={s.testnetPill}>TESTNET</span>
           </div>
-          <nav style={styles.navTabs}>
+          <nav style={s.navTabs}>
             <button
               onClick={() => {
                 setTab('send');
                 setActivePayment(null);
               }}
-              style={tab === 'send' ? styles.navTabActive : styles.navTab}
+              style={tab === 'send' ? s.navTabActive : s.navTab}
+              className="fg-btn"
             >
-              Send Money
+              Send
             </button>
             <button
               onClick={() => {
                 setTab('history');
                 fetchHistory();
               }}
-              style={tab === 'history' ? styles.navTabActive : styles.navTab}
+              style={tab === 'history' ? s.navTabActive : s.navTab}
+              className="fg-btn"
             >
               Activity
             </button>
@@ -272,59 +255,99 @@ function MainPaymentApp() {
         </div>
       </header>
 
-      <main style={styles.container}>
-        {/* Wallet Balance Banner */}
-        <section style={styles.balanceCard}>
-          <div>
-            <div style={styles.balanceLabel}>Recipient Wallet Balance</div>
-            <div style={styles.balanceAmount}>
-              ${balance} <span style={styles.balanceCurrency}>USDC</span>
-            </div>
-            <div style={styles.balanceAddress}>
-              {recipient.slice(0, 8)}...{recipient.slice(-6)}
-            </div>
-          </div>
-          <button
-            onClick={() => fetchBalance(recipient)}
-            style={styles.refreshBtn}
-            disabled={loadingBalance}
-          >
-            {loadingBalance ? 'Updating...' : '↻ Refresh'}
-          </button>
-        </section>
+      <main style={s.container}>
+        {/* ── DUAL ACCOUNT BALANCES ── */}
+        <AccountBalances
+          account1Inr={account1Inr}
+          onTopUpAccount1={() => setAccount1Inr((prev) => prev + 25000)}
+          account2Usdc={account2Usdc}
+          recipientAddress={recipient || DEFAULT_RECIPIENT}
+          loadingBalance={loadingBalance}
+          onRefreshAccount2={() => fetchBalance(recipient)}
+          quote={quote}
+        />
 
-        {/* TAB 1: SEND MONEY OR LIVE TRACKER */}
+        {/* ── QUICK ACTIONS ROW ── */}
         {tab === 'send' && !activePayment && (
-          <form onSubmit={handleCreatePayment} style={styles.card}>
-            <div style={styles.cardHeader}>
-              <h2 style={styles.cardTitle}>Send International Transfer</h2>
-              <span style={styles.verifiedBadge}>✓ KYC Verified</span>
+          <div style={s.quickActionsRow}>
+            {[
+              { emoji: '🌍', label: 'International' },
+              { emoji: '🏫', label: 'Tuition' },
+              { emoji: '🏥', label: 'Medical' },
+              { emoji: '💼', label: 'Business' },
+            ].map(({ emoji, label }) => (
+              <button
+                key={label}
+                type="button"
+                style={s.quickAction}
+                className="fg-btn"
+              >
+                <span style={{ fontSize: 20 }}>{emoji}</span>
+                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  {label}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* ── SEND FORM ── */}
+        {tab === 'send' && !activePayment && (
+          <form onSubmit={handleCreatePayment} style={s.card} className="fg-fade-up">
+            <div style={s.cardHeader}>
+              <div>
+                <h2 style={s.cardTitle}>International Transfer</h2>
+                <p style={s.cardSub}>INR → USDC via Polygon blockchain</p>
+              </div>
+              <div style={s.kycBadge}>
+                <ShieldCheckIcon size={13} />
+                <span>KYC Verified</span>
+              </div>
             </div>
 
-            {errorMsg && <div style={styles.errorBanner}>{errorMsg}</div>}
+            {errorMsg && <div style={s.errorBanner}>{errorMsg}</div>}
+
+            {/* FROM → TO row */}
+            <div style={s.fromToRow}>
+              <div style={s.fromToBox}>
+                <div style={s.fromToLabel}>From</div>
+                <div style={s.fromToValue}>Account 1 (INR)</div>
+                <div style={s.fromToSub}>SBI •••• 4821</div>
+              </div>
+              <div style={s.fromToArrow}>
+                <ArrowRightIcon size={18} />
+              </div>
+              <div style={s.fromToBox}>
+                <div style={s.fromToLabel}>To</div>
+                <div style={s.fromToValue}>Account 2 (USDC)</div>
+                <div style={s.fromToSub}>{(recipient || DEFAULT_RECIPIENT).slice(0, 6)}...{(recipient || DEFAULT_RECIPIENT).slice(-4)}</div>
+              </div>
+            </div>
 
             {/* Amount Input */}
-            <div style={styles.fieldGroup}>
-              <label style={styles.label}>You Send (INR)</label>
-              <div style={styles.amountInputWrap}>
-                <span style={styles.currencyPrefix}>₹</span>
+            <div style={s.fieldGroup}>
+              <label style={s.label}>You Send (INR)</label>
+              <div style={s.amountInputWrap} className="fg-input">
+                <span style={s.currencyPrefix}>₹</span>
                 <input
                   type="number"
                   min={100}
                   max={100000}
                   value={amountInr}
                   onChange={(e) => setAmountInr(e.target.value)}
-                  style={styles.amountInput}
+                  style={s.amountInput}
+                  className="tabular-nums"
                   required
                 />
               </div>
-              <div style={styles.quickAmounts}>
+              <div style={s.quickAmounts}>
                 {['500', '2500', '10000', '25000'].map((preset) => (
                   <button
                     type="button"
                     key={preset}
                     onClick={() => setAmountInr(preset)}
-                    style={amountInr === preset ? styles.presetBtnActive : styles.presetBtn}
+                    style={amountInr === preset ? s.presetBtnActive : s.presetBtn}
+                    className="fg-btn"
                   >
                     ₹{Number(preset).toLocaleString('en-IN')}
                   </button>
@@ -332,82 +355,125 @@ function MainPaymentApp() {
               </div>
             </div>
 
-            {/* Conversion Summary Box */}
-            <div style={styles.rateBox}>
-              <div style={styles.rateRow}>
-                <span style={styles.rateLabel}>Live Exchange Rate</span>
-                <span style={styles.rateValue}>
-                  {quote ? `1 USD = ₹${quote.rate}` : 'Loading rate...'}
+            {/* Conversion Summary */}
+            <div style={s.rateBox}>
+              <div style={s.rateRow}>
+                <span style={s.rateLabel}>Live Exchange Rate</span>
+                <span style={s.rateValue} className="tabular-nums">
+                  {quote ? `1 USD = ₹${quote.rate}` : (
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      <RefreshIcon size={12} spinning /> Loading...
+                    </span>
+                  )}
                 </span>
               </div>
-              <div style={styles.rateRow}>
-                <span style={styles.rateLabel}>Transfer Fee</span>
-                <span style={{ color: '#059669', fontWeight: 600 }}>₹0 (Free)</span>
+              <div style={s.rateRow}>
+                <span style={s.rateLabel}>Network Fee</span>
+                <span style={{ color: 'var(--success)', fontWeight: 700 }}>₹0 — Free</span>
               </div>
-              <div style={styles.divider} />
-              <div style={styles.rateRow}>
-                <span style={{ fontWeight: 600, color: '#111827' }}>Recipient Gets</span>
-                <span style={styles.receiveAmount}>${estimatedUsdc} USDC</span>
+              <div style={s.rateRow}>
+                <span style={s.rateLabel}>Settlement Time</span>
+                <span style={s.rateValue}>~30 seconds</span>
+              </div>
+              <div style={s.rateDivider} />
+              <div style={s.rateRow}>
+                <span style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: 14 }}>
+                  Account 2 Receives
+                </span>
+                <span style={s.receiveAmount} className="tabular-nums">
+                  ${estimatedUsdc} USDC
+                </span>
               </div>
             </div>
 
             {/* Recipient Wallet */}
-            <div style={styles.fieldGroup}>
-              <label style={styles.label}>Recipient Wallet Address</label>
+            <div style={s.fieldGroup}>
+              <label style={s.label}>Account 2 — Wallet Address</label>
               <input
                 type="text"
                 value={recipient}
                 onChange={(e) => setRecipient(e.target.value)}
                 onBlur={() => fetchBalance(recipient)}
-                style={styles.textInput}
+                style={s.textInput}
+                className="fg-input font-mono"
                 placeholder="0x..."
                 required
               />
             </div>
 
             {/* Purpose */}
-            <div style={styles.fieldGroup}>
-              <label style={styles.label}>Purpose of Transfer</label>
+            <div style={s.fieldGroup}>
+              <label style={s.label}>Purpose of Transfer</label>
               <select
                 value={purpose}
                 onChange={(e) => setPurpose(e.target.value)}
-                style={styles.textInput}
+                style={s.textInput}
+                className="fg-input"
               >
-                <option value="Tuition & Living Support">Tuition & Living Support</option>
+                <option value="Tuition &amp; Living Support">Tuition &amp; Living Support</option>
                 <option value="Family Maintenance">Family Maintenance</option>
                 <option value="Medical Expenses">Medical Expenses</option>
-                <option value="Freelance & Services">Freelance & Services</option>
+                <option value="Freelance &amp; Services">Freelance &amp; Services</option>
               </select>
             </div>
 
-            <button type="submit" disabled={submitting} style={styles.primaryBtn}>
-              {submitting ? 'Preparing QR...' : `Continue to Pay ₹${Number(amountInr || 0).toLocaleString('en-IN')}`}
+            <button type="submit" disabled={submitting} style={s.primaryBtn} className="fg-btn">
+              {submitting ? (
+                <>
+                  <RefreshIcon size={16} spinning /> Preparing QR...
+                </>
+              ) : (
+                `Continue · Pay ₹${Number(amountInr || 0).toLocaleString('en-IN')}`
+              )}
             </button>
           </form>
         )}
 
-        {/* LIVE PAYMENT QR & STATUS TRACKER */}
+        {/* ── LIVE PAYMENT QR & STATUS TRACKER ── */}
         {tab === 'send' && activePayment && (
-          <div style={styles.card}>
-            <div style={styles.cardHeader}>
+          <div style={s.card} className="fg-fade-up">
+            {/* Header */}
+            <div style={s.cardHeader}>
               <div>
-                <div style={{ fontSize: 13, color: '#6b7280' }}>Reference {activePayment.reference}</div>
-                <h2 style={styles.cardTitle}>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
+                  REF {activePayment.reference}
+                </div>
+                <h2 style={s.cardTitle} className="tabular-nums">
                   ₹{Number(activePayment.amountInr).toLocaleString('en-IN')}
                 </h2>
               </div>
               <StatusPill status={activePayment.status} />
             </div>
 
+            {/* Account 1 → Account 2 mini banner */}
+            <div style={s.transferBanner}>
+              <div style={s.transferBannerAcc}>
+                <div style={s.transferBannerLabel}>Account 1</div>
+                <div style={s.transferBannerVal}>
+                  ₹{Number(activePayment.amountInr).toLocaleString('en-IN')}
+                </div>
+                <div style={s.transferBannerSub}>SBI •••• 4821</div>
+              </div>
+              <div style={s.transferBannerArrow}>→</div>
+              <div style={s.transferBannerAcc}>
+                <div style={s.transferBannerLabel}>Account 2</div>
+                <div style={{ ...s.transferBannerVal, color: '#0f766e' }}>
+                  {activeTx?.usdcAmount ? `$${activeTx.usdcAmount} USDC` : `~$${estimatedUsdc} USDC`}
+                </div>
+                <div style={s.transferBannerSub}>Polygon Wallet</div>
+              </div>
+            </div>
+
+            {/* QR Code */}
             {activePayment.status === 'AWAITING_PAYMENT' && activePayment.qr?.payload && (
-              <div style={styles.qrSection}>
-                <p style={styles.qrInstruction}>
-                  Scan with your phone camera to pay via UPI PIN
+              <div style={s.qrSection}>
+                <p style={s.qrInstruction}>
+                  Scan with your phone to pay from <strong>Account 1</strong>
                 </p>
-                <div style={styles.qrFrame}>
+                <div style={s.qrFrame}>
                   <QRCodeSVG
                     value={getMobileQrUrl(activePayment.qr.payload)}
-                    size={210}
+                    size={200}
                     level="M"
                   />
                 </div>
@@ -415,50 +481,85 @@ function MainPaymentApp() {
                   href={getLaptopPaymentUrl(activePayment.qr.payload)}
                   target="_blank"
                   rel="noreferrer"
-                  style={styles.mobileLink}
+                  style={s.mobileLink}
                 >
                   Open Mobile Payment Screen ↗
                 </a>
               </div>
             )}
 
-            {/* Simple 4-Step Progress Tracker */}
-            <div style={styles.stepsBox}>
+            {/* Chain-failed error banner + retry */}
+            {activePayment.status === 'CHAIN_FAILED' && (
+              <div style={s.chainFailedBanner}>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>⚠ Blockchain Settlement Failed</div>
+                <div style={{ fontSize: 13, lineHeight: 1.5, wordBreak: 'break-word' }}>
+                  {activeTx?.error || 'An error occurred during on-chain settlement. See backend logs for details.'}
+                </div>
+                <button
+                  style={s.retryBtn}
+                  className="fg-btn"
+                  onClick={async () => {
+                    try {
+                      const res = await fetch(`/api/usdc/transactions/${activePayment.id}/retry`, { method: 'POST' });
+                      if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        throw new Error(err.message || `Retry failed (${res.status})`);
+                      }
+                    } catch (err: unknown) {
+                      setErrorMsg(err instanceof Error ? err.message : 'Retry failed');
+                    }
+                  }}
+                >
+                  ↺ Retry Settlement
+                </button>
+              </div>
+            )}
+
+            {/* 4-Step Progress Tracker */}
+            <div style={s.stepsBox}>
               <StepRow
-                done={true}
+                done
                 active={activePayment.status === 'AWAITING_PAYMENT'}
-                title="Payment Request Created"
-                subtitle="Exchange rate locked"
+                title="Transfer Request Created"
+                subtitle="FX rate locked • Account 1 → Account 2"
               />
               <StepRow
-                done={['PAID', 'USDC_ALLOCATED', 'CHAIN_SUBMITTED', 'COMPLETED'].includes(activePayment.status)}
+                done={['PAID', 'USDC_ALLOCATED', 'CHAIN_SUBMITTED', 'COMPLETED'].includes(
+                  activePayment.status,
+                )}
                 active={false}
                 title="INR Payment Authorized"
-                subtitle="Verified via mobile PIN"
+                subtitle="Account 1 (SBI •••• 4821) debited"
               />
               <StepRow
                 done={['CHAIN_SUBMITTED', 'COMPLETED'].includes(activePayment.status)}
                 active={['PAID', 'USDC_ALLOCATED'].includes(activePayment.status)}
                 title="USDC Settlement Dispatched"
-                subtitle={activeTx?.usdcAmount ? `$${activeTx.usdcAmount} USDC sent` : 'Converting INR to USDC'}
+                subtitle={
+                  activeTx?.usdcAmount
+                    ? `$${activeTx.usdcAmount} USDC sent on Polygon`
+                    : 'Converting INR → USDC on-chain'
+                }
               />
               <StepRow
                 done={activePayment.status === 'COMPLETED'}
                 active={activePayment.status === 'CHAIN_SUBMITTED'}
-                title="Delivered to Recipient Wallet"
+                title="Delivered to Account 2"
                 subtitle={
                   activePayment.status === 'COMPLETED'
-                    ? 'Funds available immediately'
-                    : 'Confirming transfer...'
+                    ? 'Funds live in Account 2 wallet ✓'
+                    : 'Confirming on Polygon blockchain...'
                 }
+                isLast
               />
             </div>
 
+            {/* Transaction receipt */}
             {activeTx?.txHash && (
-              <div style={styles.receiptBox}>
-                <div style={{ fontSize: 13, color: '#374151', marginBottom: 6 }}>
-                  <strong>Transaction Receipt:</strong>{' '}
-                  <span style={{ fontFamily: 'monospace' }}>
+              <div style={s.receiptBox}>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                  <strong>Blockchain Receipt</strong>&nbsp;
+                  <span className="font-mono" style={{ fontSize: 11 }}>
                     {activeTx.txHash.slice(0, 12)}...{activeTx.txHash.slice(-8)}
                   </span>
                 </div>
@@ -466,9 +567,9 @@ function MainPaymentApp() {
                   href={`https://amoy.polygonscan.com/tx/${activeTx.txHash}`}
                   target="_blank"
                   rel="noreferrer"
-                  style={styles.mobileLink}
+                  style={s.mobileLink}
                 >
-                  View Official Settlement Receipt ↗
+                  View on PolygonScan ↗
                 </a>
               </div>
             )}
@@ -478,28 +579,40 @@ function MainPaymentApp() {
                 setActivePayment(null);
                 setActiveTx(null);
               }}
-              style={styles.secondaryBtn}
+              style={s.secondaryBtn}
+              className="fg-btn"
             >
-              ← Make Another Transfer
+              ← New Transfer
             </button>
           </div>
         )}
 
-        {/* TAB 2: ACTIVITY / HISTORY */}
+        {/* ── ACTIVITY / HISTORY ── */}
         {tab === 'history' && (
-          <div style={styles.card}>
-            <div style={styles.cardHeader}>
-              <h2 style={styles.cardTitle}>Recent Transfers</h2>
-              <button onClick={fetchHistory} style={styles.refreshBtnDark}>
-                Refresh
+          <div style={s.card} className="fg-fade-up">
+            <div style={s.cardHeader}>
+              <div>
+                <h2 style={s.cardTitle}>Transfer Activity</h2>
+                <p style={s.cardSub}>Account 1 → Account 2 history</p>
+              </div>
+              <button onClick={fetchHistory} style={s.refreshBtnDark} className="fg-btn">
+                <RefreshIcon size={13} />
+                <span>Refresh</span>
               </button>
             </div>
+
             {payments.length === 0 ? (
-              <p style={{ color: '#6b7280', textAlign: 'center', padding: '24px 0' }}>
-                No transfers yet.
-              </p>
+              <div style={s.emptyState}>
+                <div style={{ fontSize: 36, marginBottom: 10 }}>📭</div>
+                <div style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  No transfers yet
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
+                  Your Account 1 → Account 2 activity will appear here.
+                </div>
+              </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {payments.map((p) => (
                   <div
                     key={p.id}
@@ -507,17 +620,29 @@ function MainPaymentApp() {
                       setActivePayment(p);
                       setTab('send');
                     }}
-                    style={styles.historyRow}
+                    style={s.historyRow}
+                    className="fg-card-hover"
                   >
-                    <div>
-                      <div style={{ fontWeight: 600, color: '#111827' }}>
-                        ₹{Number(p.amountInr).toLocaleString('en-IN')}
-                      </div>
-                      <div style={{ fontSize: 13, color: '#6b7280' }}>
-                        {p.purpose} • {p.reference}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <div style={s.historyIcon}>↑</div>
+                      <div>
+                        <div style={{ fontWeight: 700, color: 'var(--text-primary)' }} className="tabular-nums">
+                          ₹{Number(p.amountInr).toLocaleString('en-IN')}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                          {p.purpose} · {p.reference}
+                        </div>
                       </div>
                     </div>
-                    <StatusPill status={p.status} />
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+                      <StatusPill status={p.status} />
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        {new Date(p.createdAt).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                        })}
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -529,337 +654,28 @@ function MainPaymentApp() {
   );
 }
 
-/* ============================================================================
-   2. PHONEPE-STYLE MOBILE PAYMENT & 4-DIGIT UPI PIN SCREEN
-   ============================================================================ */
-function PhonePeMobileScreen({ token }: { token: string }) {
-  const [payment, setPayment] = useState<PaymentRecord | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [step, setStep] = useState<'review' | 'pin' | 'processing' | 'success'>('review');
-  const [pin, setPin] = useState<string>('');
-  const [error, setError] = useState<string>('');
-
-  useEffect(() => {
-    fetch(`/api/payments/mock/${token}`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error('Payment link expired or already completed');
-        return res.json();
-      })
-      .then((data) => {
-        setPayment(data);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError(err.message);
-        setLoading(false);
-      });
-  }, [token]);
-
-  const handleDigit = (digit: string) => {
-    if (pin.length < 4) {
-      setPin((prev) => prev + digit);
-      setError('');
-    }
-  };
-
-  const handleBackspace = () => {
-    setPin((prev) => prev.slice(0, -1));
-  };
-
-  const handleSubmitPin = async () => {
-    if (pin.length !== 4) {
-      setError('Please enter your 4-digit UPI PIN');
-      return;
-    }
-    setStep('processing');
-    try {
-      const res = await fetch(`/api/payments/mock/${token}/approve`, {
-        method: 'POST',
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || 'Payment authorization failed');
-      }
-      setStep('success');
-    } catch (err: any) {
-      setError(err.message || 'Payment failed');
-      setStep('pin');
-      setPin('');
-    }
-  };
-
-  if (loading) {
-    return (
-      <div style={phoneStyles.screen}>
-        <div style={phoneStyles.centerBox}>Loading payment details...</div>
-      </div>
-    );
-  }
-
-  if (error && !payment) {
-    return (
-      <div style={phoneStyles.screen}>
-        <div style={phoneStyles.header}>
-          <span style={{ fontWeight: 700, fontSize: 18 }}>UPI Payment</span>
-        </div>
-        <div style={phoneStyles.centerBox}>
-          <div style={{ fontSize: 40, marginBottom: 12 }}>⚠️</div>
-          <div style={{ fontWeight: 600, color: '#111827', marginBottom: 6 }}>{error}</div>
-          <div style={{ fontSize: 13, color: '#6b7280' }}>
-            Please generate a fresh payment QR code.
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div style={phoneStyles.screen}>
-      {/* PhonePe-Style Purple Header */}
-      <div style={phoneStyles.header}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={phoneStyles.avatar}>FG</div>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>FinGuard Global Remittance</div>
-            <div style={{ fontSize: 12, opacity: 0.85 }}>finguard.pay@okicici • Verified Merchant</div>
-          </div>
-        </div>
-      </div>
-
-      {/* STEP 1: REVIEW PAYMENT */}
-      {step === 'review' && payment && (
-        <div style={phoneStyles.body}>
-          <div style={phoneStyles.amountCard}>
-            <div style={{ fontSize: 13, color: '#6b7280', marginBottom: 4 }}>Amount Payable</div>
-            <div style={{ fontSize: 36, fontWeight: 800, color: '#111827' }}>
-              ₹{Number(payment.amountInr).toLocaleString('en-IN')}
-            </div>
-            <div style={phoneStyles.purposeTag}>{payment.purpose}</div>
-          </div>
-
-          <div style={phoneStyles.bankCard}>
-            <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 8, fontWeight: 600 }}>
-              PAYING FROM
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div style={phoneStyles.bankIcon}>SBI</div>
-                <div>
-                  <div style={{ fontWeight: 700, color: '#111827', fontSize: 15 }}>
-                    State Bank of India
-                  </div>
-                  <div style={{ fontSize: 13, color: '#6b7280' }}>Savings •••• 4821</div>
-                </div>
-              </div>
-              <span style={{ color: '#5f259f', fontWeight: 700, fontSize: 13 }}>UPI</span>
-            </div>
-          </div>
-
-          <div style={{ marginTop: 'auto', paddingTop: 20 }}>
-            <button onClick={() => setStep('pin')} style={phoneStyles.payBtn}>
-              Proceed to Pay ₹{Number(payment.amountInr).toLocaleString('en-IN')}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 2: 4-DIGIT UPI PIN ENTRY */}
-      {step === 'pin' && payment && (
-        <div style={phoneStyles.pinContainer}>
-          <div style={phoneStyles.pinTopBar}>
-            <div>
-              <div style={{ fontSize: 12, color: '#6b7280' }}>State Bank of India •••• 4821</div>
-              <div style={{ fontWeight: 700, fontSize: 15, color: '#111827' }}>
-                Sending ₹{Number(payment.amountInr).toLocaleString('en-IN')}
-              </div>
-            </div>
-            <span style={{ fontWeight: 800, color: '#5f259f', fontSize: 14 }}>UPI</span>
-          </div>
-
-          <div style={phoneStyles.pinPromptArea}>
-            <div style={{ fontSize: 15, fontWeight: 600, color: '#111827', marginBottom: 18 }}>
-              ENTER 4-DIGIT UPI PIN
-            </div>
-
-            <div style={phoneStyles.pinDotsRow}>
-              {[0, 1, 2, 3].map((idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    ...phoneStyles.pinBox,
-                    borderColor: pin.length === idx ? '#5f259f' : '#d1d5db',
-                  }}
-                >
-                  {pin[idx] ? '●' : ''}
-                </div>
-              ))}
-            </div>
-
-            {error && (
-              <div style={{ color: '#dc2626', fontSize: 13, marginTop: 12, fontWeight: 500 }}>
-                {error}
-              </div>
-            )}
-
-            <div style={phoneStyles.securityNote}>
-              🔒 UPI PIN keeps your account secure. Enter any 4 digits to authorize.
-            </div>
-          </div>
-
-          {/* Numeric Keypad */}
-          <div style={phoneStyles.keypad}>
-            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
-              <button
-                key={digit}
-                type="button"
-                onClick={() => handleDigit(digit)}
-                style={phoneStyles.keyBtn}
-              >
-                {digit}
-              </button>
-            ))}
-            <button type="button" onClick={handleBackspace} style={phoneStyles.keyBtn}>
-              ⌫
-            </button>
-            <button type="button" onClick={() => handleDigit('0')} style={phoneStyles.keyBtn}>
-              0
-            </button>
-            <button
-              type="button"
-              onClick={handleSubmitPin}
-              style={{
-                ...phoneStyles.keyBtn,
-                backgroundColor: pin.length === 4 ? '#5f259f' : '#e5e7eb',
-                color: pin.length === 4 ? '#ffffff' : '#9ca3af',
-              }}
-            >
-              ✓
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 3: PROCESSING */}
-      {step === 'processing' && (
-        <div style={phoneStyles.centerBox}>
-          <div style={phoneStyles.spinner} />
-          <div style={{ fontWeight: 700, fontSize: 18, color: '#111827', marginTop: 16 }}>
-            Processing Payment...
-          </div>
-          <div style={{ fontSize: 13, color: '#6b7280', marginTop: 4 }}>
-            Authorizing with your bank
-          </div>
-        </div>
-      )}
-
-      {/* STEP 4: SUCCESS */}
-      {step === 'success' && payment && (
-        <div style={phoneStyles.successScreen}>
-          <div style={phoneStyles.checkCircle}>✓</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#ffffff', marginTop: 16 }}>
-            Payment of ₹{Number(payment.amountInr).toLocaleString('en-IN')} Successful
-          </div>
-          <div style={{ fontSize: 14, color: 'rgba(255,255,255,0.85)', marginTop: 6 }}>
-            Paid to FinGuard Global Remittance
-          </div>
-          <div style={phoneStyles.successCard}>
-            <div style={{ fontSize: 12, color: '#6b7280' }}>Reference ID</div>
-            <div style={{ fontWeight: 700, color: '#111827', marginTop: 2 }}>
-              {payment.reference}
-            </div>
-            <div style={{ fontSize: 12, color: '#059669', marginTop: 10, fontWeight: 600 }}>
-              ● International USDC settlement started
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ============================================================================
-   HELPER COMPONENTS
-   ============================================================================ */
-function StatusPill({ status }: { status: string }) {
-  const map: Record<string, { bg: string; fg: string; label: string }> = {
-    AWAITING_PAYMENT: { bg: '#fef3c7', fg: '#92400e', label: 'Awaiting Scan' },
-    PAID: { bg: '#dbeafe', fg: '#1e40af', label: 'Authorized' },
-    USDC_ALLOCATED: { bg: '#dbeafe', fg: '#1e40af', label: 'Converting' },
-    CHAIN_SUBMITTED: { bg: '#e0e7ff', fg: '#3730a3', label: 'Sending USDC' },
-    COMPLETED: { bg: '#d1fae5', fg: '#065f46', label: 'Delivered' },
-    CHAIN_FAILED: { bg: '#fee2e2', fg: '#991b1b', label: 'Delayed' },
-  };
-  const s = map[status] || { bg: '#f3f4f6', fg: '#374151', label: status };
-  return (
-    <span
-      style={{
-        backgroundColor: s.bg,
-        color: s.fg,
-        padding: '4px 12px',
-        borderRadius: 999,
-        fontSize: 12,
-        fontWeight: 700,
-      }}
-    >
-      {s.label}
-    </span>
-  );
-}
-
-function StepRow({
-  done,
-  active,
-  title,
-  subtitle,
-}: {
-  done: boolean;
-  active: boolean;
-  title: string;
-  subtitle: string;
-}) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-      <div
-        style={{
-          width: 26,
-          height: 26,
-          borderRadius: '50%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 13,
-          fontWeight: 700,
-          backgroundColor: done ? '#10b981' : active ? '#5f259f' : '#e5e7eb',
-          color: done || active ? '#ffffff' : '#6b7280',
-        }}
-      >
-        {done ? '✓' : active ? '•' : ''}
-      </div>
-      <div>
-        <div style={{ fontWeight: 600, fontSize: 14, color: '#111827' }}>{title}</div>
-        <div style={{ fontSize: 12, color: '#6b7280' }}>{subtitle}</div>
-      </div>
-    </div>
-  );
-}
-
-/* ============================================================================
-   CLEAN FINTECH STYLES
-   ============================================================================ */
-const styles: Record<string, React.CSSProperties> = {
+/* ============================================================
+   STYLES
+   ============================================================ */
+const s: Record<string, React.CSSProperties> = {
   page: {
     minHeight: '100vh',
-    backgroundColor: '#f4f5f7',
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-    color: '#111827',
+    backgroundColor: 'var(--bg-app)',
+    color: 'var(--text-primary)',
   },
+
+  /* NAV */
   navbar: {
     backgroundColor: '#ffffff',
-    borderBottom: '1px solid #e5e7eb',
-    padding: '14px 20px',
+    borderBottom: '1px solid var(--border)',
+    padding: '12px 20px',
+    position: 'sticky',
+    top: 0,
+    zIndex: 100,
+    backdropFilter: 'blur(8px)',
   },
   navInner: {
-    maxWidth: 540,
+    maxWidth: 820,
     margin: '0 auto',
     display: 'flex',
     justifyContent: 'space-between',
@@ -867,431 +683,391 @@ const styles: Record<string, React.CSSProperties> = {
   },
   brand: { display: 'flex', alignItems: 'center', gap: 10 },
   brandLogo: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: '#5f259f',
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    background: 'linear-gradient(135deg, #5b21b6, #7c3aed)',
     color: '#ffffff',
-    fontWeight: 800,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    fontSize: 18,
+    boxShadow: '0 2px 8px rgba(91, 33, 182, 0.3)',
   },
-  brandName: { fontWeight: 700, fontSize: 18, color: '#111827' },
-  navTabs: { display: 'flex', gap: 8 },
+  brandName: {
+    fontWeight: 800,
+    fontSize: 18,
+    color: 'var(--text-primary)',
+    letterSpacing: '-0.01em',
+  },
+  testnetPill: {
+    fontSize: 9,
+    fontWeight: 800,
+    letterSpacing: '0.07em',
+    color: '#d97706',
+    backgroundColor: '#fef3c7',
+    border: '1px solid #fcd34d',
+    borderRadius: 999,
+    padding: '3px 7px',
+  },
+  navTabs: { display: 'flex', gap: 4 },
   navTab: {
     border: 'none',
     background: 'transparent',
-    padding: '6px 12px',
-    borderRadius: 8,
+    padding: '7px 16px',
+    borderRadius: 10,
     fontSize: 14,
     fontWeight: 600,
-    color: '#6b7280',
+    color: 'var(--text-muted)',
     cursor: 'pointer',
   },
   navTabActive: {
     border: 'none',
-    background: '#f3e8ff',
-    padding: '6px 12px',
-    borderRadius: 8,
+    background: 'var(--brand-soft)',
+    padding: '7px 16px',
+    borderRadius: 10,
     fontSize: 14,
     fontWeight: 700,
-    color: '#5f259f',
+    color: 'var(--brand-primary)',
     cursor: 'pointer',
   },
+
+  /* LAYOUT */
   container: {
-    maxWidth: 540,
+    maxWidth: 820,
     margin: '24px auto',
-    padding: '0 16px 40px',
+    padding: '0 16px 60px',
     display: 'flex',
     flexDirection: 'column',
-    gap: 16,
+    gap: 18,
   },
-  balanceCard: {
-    background: 'linear-gradient(135deg, #5f259f 0%, #3b136b 100%)',
-    borderRadius: 16,
-    padding: '20px 22px',
-    color: '#ffffff',
+
+  /* QUICK ACTIONS */
+  quickActionsRow: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(4, 1fr)',
+    gap: 10,
+  },
+  quickAction: {
     display: 'flex',
-    justifyContent: 'space-between',
+    flexDirection: 'column',
     alignItems: 'center',
-    boxShadow: '0 8px 20px rgba(95, 37, 159, 0.18)',
-  },
-  balanceLabel: { fontSize: 13, opacity: 0.85, fontWeight: 500 },
-  balanceAmount: { fontSize: 30, fontWeight: 800, marginTop: 4, letterSpacing: '-0.5px' },
-  balanceCurrency: { fontSize: 15, fontWeight: 600, opacity: 0.9 },
-  balanceAddress: { fontSize: 12, opacity: 0.75, fontFamily: 'monospace', marginTop: 4 },
-  refreshBtn: {
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    color: '#ffffff',
-    border: 'none',
-    borderRadius: 10,
-    padding: '8px 14px',
-    fontSize: 13,
-    fontWeight: 600,
+    gap: 6,
+    padding: '12px 8px',
+    backgroundColor: '#ffffff',
+    border: '1px solid var(--border)',
+    borderRadius: 14,
     cursor: 'pointer',
   },
-  refreshBtnDark: {
-    backgroundColor: '#f3f4f6',
-    color: '#374151',
-    border: 'none',
-    borderRadius: 8,
-    padding: '6px 12px',
-    fontSize: 13,
-    fontWeight: 600,
-    cursor: 'pointer',
-  },
+
+  /* CARDS */
   card: {
     backgroundColor: '#ffffff',
-    borderRadius: 16,
-    padding: 22,
-    boxShadow: '0 2px 10px rgba(0,0,0,0.04)',
-    border: '1px solid #e5e7eb',
+    borderRadius: 18,
+    padding: '22px 24px',
+    boxShadow: 'var(--shadow-sm)',
+    border: '1px solid var(--border)',
   },
   cardHeader: {
     display: 'flex',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 18,
+    alignItems: 'flex-start',
+    marginBottom: 20,
   },
-  cardTitle: { margin: 0, fontSize: 18, fontWeight: 700, color: '#111827' },
-  verifiedBadge: {
-    backgroundColor: '#ecfdf5',
-    color: '#047857',
+  cardTitle: {
+    margin: 0,
+    fontSize: 18,
+    fontWeight: 800,
+    color: 'var(--text-primary)',
+    letterSpacing: '-0.01em',
+  },
+  cardSub: {
+    margin: '3px 0 0',
+    fontSize: 13,
+    color: 'var(--text-muted)',
+  },
+  kycBadge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'var(--success-bg)',
+    color: 'var(--success)',
     fontSize: 12,
     fontWeight: 700,
-    padding: '4px 10px',
+    padding: '5px 10px',
     borderRadius: 999,
   },
-  errorBanner: {
-    backgroundColor: '#fef2f2',
-    color: '#b91c1c',
-    padding: '10px 14px',
-    borderRadius: 10,
-    fontSize: 13,
-    marginBottom: 14,
+
+  /* FROM → TO ROW */
+  fromToRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'var(--surface-muted)',
+    borderRadius: 14,
+    padding: '14px 16px',
+    marginBottom: 18,
+    border: '1px solid var(--border)',
   },
+  fromToBox: { flex: 1 },
+  fromToLabel: { fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', color: 'var(--text-muted)', textTransform: 'uppercase' },
+  fromToValue: { fontSize: 14, fontWeight: 700, color: 'var(--text-primary)', marginTop: 2 },
+  fromToSub: { fontSize: 11, color: 'var(--text-muted)', marginTop: 2 },
+  fromToArrow: {
+    width: 32,
+    height: 32,
+    borderRadius: '50%',
+    backgroundColor: 'var(--brand-soft)',
+    color: 'var(--brand-primary)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  /* FORM FIELDS */
   fieldGroup: { marginBottom: 16 },
-  label: { display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 6 },
+  label: { display: 'block', fontSize: 13, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 7 },
   amountInputWrap: {
     display: 'flex',
     alignItems: 'center',
-    border: '1.5px solid #d1d5db',
-    borderRadius: 12,
-    padding: '4px 14px',
+    border: '1.5px solid var(--border-strong)',
+    borderRadius: 14,
+    padding: '6px 16px',
     backgroundColor: '#ffffff',
+    transition: 'border-color 0.18s, box-shadow 0.18s',
   },
-  currencyPrefix: { fontSize: 22, fontWeight: 700, color: '#374151', marginRight: 6 },
+  currencyPrefix: { fontSize: 24, fontWeight: 800, color: 'var(--text-secondary)', marginRight: 8 },
   amountInput: {
     border: 'none',
     outline: 'none',
-    fontSize: 24,
-    fontWeight: 700,
+    fontSize: 28,
+    fontWeight: 800,
     width: '100%',
     padding: '8px 0',
-    color: '#111827',
+    color: 'var(--text-primary)',
+    backgroundColor: 'transparent',
   },
-  quickAmounts: { display: 'flex', gap: 8, marginTop: 8 },
+  quickAmounts: { display: 'flex', gap: 8, marginTop: 10 },
   presetBtn: {
     flex: 1,
-    padding: '6px 0',
-    borderRadius: 8,
-    border: '1px solid #e5e7eb',
-    backgroundColor: '#f9fafb',
+    padding: '7px 0',
+    borderRadius: 10,
+    border: '1px solid var(--border)',
+    backgroundColor: 'var(--surface-subtle)',
     fontSize: 13,
     fontWeight: 600,
-    color: '#374151',
+    color: 'var(--text-secondary)',
     cursor: 'pointer',
   },
   presetBtnActive: {
     flex: 1,
-    padding: '6px 0',
-    borderRadius: 8,
-    border: '1px solid #5f259f',
-    backgroundColor: '#f3e8ff',
+    padding: '7px 0',
+    borderRadius: 10,
+    border: '1px solid var(--brand-border)',
+    backgroundColor: 'var(--brand-soft)',
     fontSize: 13,
     fontWeight: 700,
-    color: '#5f259f',
+    color: 'var(--brand-primary)',
     cursor: 'pointer',
   },
+
+  /* RATE BOX */
   rateBox: {
-    backgroundColor: '#f9fafb',
-    borderRadius: 12,
-    padding: 14,
+    backgroundColor: 'var(--surface-muted)',
+    borderRadius: 14,
+    padding: '14px 16px',
     marginBottom: 16,
-    border: '1px solid #f3f4f6',
+    border: '1px solid var(--border)',
   },
-  rateRow: { display: 'flex', justifyContent: 'space-between', fontSize: 13, marginBottom: 6 },
-  rateLabel: { color: '#6b7280' },
-  rateValue: { fontWeight: 600, color: '#111827' },
-  divider: { height: 1, backgroundColor: '#e5e7eb', margin: '8px 0' },
-  receiveAmount: { fontSize: 16, fontWeight: 800, color: '#5f259f' },
+  rateRow: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, marginBottom: 8 },
+  rateLabel: { color: 'var(--text-muted)' },
+  rateValue: { fontWeight: 600, color: 'var(--text-primary)' },
+  rateDivider: { height: 1, backgroundColor: 'var(--border)', margin: '10px 0' },
+  receiveAmount: { fontSize: 17, fontWeight: 800, color: 'var(--brand-primary)' },
+
   textInput: {
     width: '100%',
     boxSizing: 'border-box',
-    padding: '11px 12px',
-    borderRadius: 10,
-    border: '1.5px solid #d1d5db',
-    fontSize: 14,
-    color: '#111827',
-    backgroundColor: '#ffffff',
-  },
-  primaryBtn: {
-    width: '100%',
-    padding: '14px',
+    padding: '12px 14px',
     borderRadius: 12,
-    border: 'none',
-    backgroundColor: '#5f259f',
-    color: '#ffffff',
-    fontSize: 16,
+    border: '1.5px solid var(--border-strong)',
+    fontSize: 14,
+    color: 'var(--text-primary)',
+    backgroundColor: '#ffffff',
+    transition: 'border-color 0.18s, box-shadow 0.18s',
+  },
+
+  /* ERROR */
+  errorBanner: {
+    backgroundColor: 'var(--danger-bg)',
+    color: 'var(--danger)',
+    padding: '10px 14px',
+    borderRadius: 12,
+    fontSize: 13,
+    fontWeight: 500,
+    marginBottom: 16,
+    border: '1px solid #fca5a5',
+  },
+
+  /* CHAIN FAILED */
+  chainFailedBanner: {
+    backgroundColor: '#fff7ed',
+    color: '#92400e',
+    border: '1px solid #fed7aa',
+    borderRadius: 12,
+    padding: '14px 16px',
+    marginBottom: 18,
+    fontSize: 13,
+  },
+  retryBtn: {
+    marginTop: 12,
+    padding: '9px 18px',
+    borderRadius: 10,
+    border: '1.5px solid #f97316',
+    backgroundColor: '#fff7ed',
+    color: '#c2410c',
+    fontSize: 13,
     fontWeight: 700,
     cursor: 'pointer',
-    marginTop: 4,
+  },
+
+  /* BUTTONS */
+  primaryBtn: {
+    width: '100%',
+    padding: '15px',
+    borderRadius: 14,
+    border: 'none',
+    background: 'linear-gradient(135deg, #5b21b6 0%, #7c3aed 100%)',
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: 700,
+    cursor: 'pointer',
+    marginTop: 6,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    boxShadow: '0 6px 20px rgba(91, 33, 182, 0.28)',
   },
   secondaryBtn: {
     width: '100%',
     padding: '12px',
     borderRadius: 12,
-    border: '1px solid #d1d5db',
+    border: '1px solid var(--border-strong)',
     backgroundColor: '#ffffff',
-    color: '#374151',
+    color: 'var(--text-secondary)',
     fontSize: 14,
     fontWeight: 600,
     cursor: 'pointer',
-    marginTop: 16,
+    marginTop: 18,
   },
+  refreshBtnDark: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'var(--surface-muted)',
+    color: 'var(--text-secondary)',
+    border: '1px solid var(--border)',
+    borderRadius: 10,
+    padding: '7px 12px',
+    fontSize: 13,
+    fontWeight: 600,
+    cursor: 'pointer',
+  },
+
+  /* TRACKER TRANSFER BANNER */
+  transferBanner: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'var(--surface-muted)',
+    borderRadius: 14,
+    padding: '14px 16px',
+    marginBottom: 20,
+    border: '1px solid var(--border)',
+  },
+  transferBannerAcc: { flex: 1 },
+  transferBannerLabel: { fontSize: 10, fontWeight: 700, letterSpacing: '0.06em', color: 'var(--text-muted)', textTransform: 'uppercase' },
+  transferBannerVal: { fontSize: 16, fontWeight: 800, color: 'var(--text-primary)', marginTop: 3 },
+  transferBannerSub: { fontSize: 11, color: 'var(--text-muted)', marginTop: 2 },
+  transferBannerArrow: {
+    fontSize: 20,
+    color: 'var(--brand-primary)',
+    fontWeight: 800,
+    flexShrink: 0,
+  },
+
+  /* QR */
   qrSection: {
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
-    backgroundColor: '#faf5ff',
-    borderRadius: 14,
-    padding: 20,
-    marginBottom: 18,
-    border: '1px solid #e9d5ff',
+    backgroundColor: 'var(--brand-soft)',
+    borderRadius: 16,
+    padding: '20px 16px',
+    marginBottom: 20,
+    border: '1px solid var(--brand-border)',
   },
-  qrInstruction: { margin: '0 0 12px', fontSize: 14, fontWeight: 600, color: '#4c1d95' },
+  qrInstruction: { margin: '0 0 14px', fontSize: 13.5, fontWeight: 600, color: '#4c1d95', textAlign: 'center' },
   qrFrame: {
     backgroundColor: '#ffffff',
     padding: 12,
-    borderRadius: 12,
-    boxShadow: '0 2px 8px rgba(0,0,0,0.06)',
+    borderRadius: 14,
+    boxShadow: '0 4px 14px rgba(0,0,0,0.08)',
   },
   mobileLink: {
-    marginTop: 12,
+    marginTop: 14,
     fontSize: 13,
-    fontWeight: 600,
-    color: '#5f259f',
+    fontWeight: 700,
+    color: 'var(--brand-primary)',
     textDecoration: 'none',
+    display: 'inline-block',
   },
+
+  /* STEPS */
   stepsBox: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 14,
-    padding: '8px 4px',
+    padding: '4px 2px',
+    marginBottom: 4,
   },
+
+  /* RECEIPT */
   receiptBox: {
     marginTop: 16,
-    padding: 12,
-    backgroundColor: '#f0fdf4',
-    borderRadius: 10,
-    border: '1px solid #bbf7d0',
+    padding: '12px 14px',
+    backgroundColor: 'var(--success-bg)',
+    borderRadius: 12,
+    border: '1px solid #6ee7b7',
   },
+
+  /* HISTORY */
   historyRow: {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: '12px 14px',
-    borderRadius: 12,
-    border: '1px solid #e5e7eb',
-    cursor: 'pointer',
-  },
-};
-
-const phoneStyles: Record<string, React.CSSProperties> = {
-  screen: {
-    minHeight: '100vh',
-    maxWidth: 440,
-    margin: '0 auto',
-    backgroundColor: '#f5f6fa',
-    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-    display: 'flex',
-    flexDirection: 'column',
-  },
-  header: {
-    backgroundColor: '#5f259f',
-    color: '#ffffff',
-    padding: '18px 16px',
-  },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: '50%',
-    backgroundColor: '#ffffff',
-    color: '#5f259f',
-    fontWeight: 800,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: 15,
-  },
-  body: {
-    flex: 1,
-    padding: 16,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 14,
-  },
-  amountCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    padding: '24px 16px',
-    textAlign: 'center',
-    boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
-  },
-  purposeTag: {
-    display: 'inline-block',
-    marginTop: 10,
-    backgroundColor: '#f3f4f6',
-    color: '#374151',
-    padding: '4px 12px',
-    borderRadius: 999,
-    fontSize: 12,
-    fontWeight: 600,
-  },
-  bankCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    padding: 16,
-    boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
-  },
-  bankIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: '#1d4ed8',
-    color: '#ffffff',
-    fontWeight: 800,
-    fontSize: 12,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  payBtn: {
-    width: '100%',
-    padding: '16px',
+    padding: '14px 16px',
     borderRadius: 14,
-    border: 'none',
-    backgroundColor: '#5f259f',
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: 700,
+    border: '1px solid var(--border)',
     cursor: 'pointer',
-  },
-  pinContainer: {
-    flex: 1,
     backgroundColor: '#ffffff',
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'space-between',
   },
-  pinTopBar: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: '14px 18px',
-    backgroundColor: '#f9fafb',
-    borderBottom: '1px solid #e5e7eb',
-  },
-  pinPromptArea: {
-    padding: '32px 20px',
-    textAlign: 'center',
-  },
-  pinDotsRow: {
-    display: 'flex',
-    justifyContent: 'center',
-    gap: 14,
-  },
-  pinBox: {
-    width: 48,
-    height: 52,
-    borderBottom: '3px solid #d1d5db',
-    fontSize: 24,
-    fontWeight: 800,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    color: '#111827',
-  },
-  securityNote: {
-    marginTop: 24,
-    backgroundColor: '#fefce8',
-    color: '#854d0e',
-    padding: '10px 14px',
+  historyIcon: {
+    width: 36,
+    height: 36,
     borderRadius: 10,
-    fontSize: 12,
-  },
-  keypad: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(3, 1fr)',
-    backgroundColor: '#f3f4f6',
-    borderTop: '1px solid #e5e7eb',
-  },
-  keyBtn: {
-    height: 62,
-    border: '0.5px solid #e5e7eb',
-    backgroundColor: '#ffffff',
-    fontSize: 22,
-    fontWeight: 600,
-    color: '#111827',
-    cursor: 'pointer',
-  },
-  centerBox: {
-    flex: 1,
+    backgroundColor: 'var(--brand-soft)',
+    color: 'var(--brand-primary)',
     display: 'flex',
-    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 24,
+    fontSize: 18,
+    fontWeight: 800,
+    flexShrink: 0,
+  },
+  emptyState: {
     textAlign: 'center',
-  },
-  spinner: {
-    width: 44,
-    height: 44,
-    border: '4px solid #e5e7eb',
-    borderTopColor: '#5f259f',
-    borderRadius: '50%',
-  },
-  successScreen: {
-    flex: 1,
-    backgroundColor: '#059669',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-    textAlign: 'center',
-  },
-  checkCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: '50%',
-    backgroundColor: '#ffffff',
-    color: '#059669',
-    fontSize: 38,
-    fontWeight: 900,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  successCard: {
-    marginTop: 24,
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
-    padding: '16px 24px',
-    width: '100%',
-    maxWidth: 300,
+    padding: '40px 0 20px',
+    color: 'var(--text-muted)',
   },
 };
 

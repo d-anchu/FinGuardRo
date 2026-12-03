@@ -8,16 +8,21 @@ import com.finguard.payment.Payment;
 import com.finguard.payment.PaymentRepository;
 import com.finguard.payment.PaymentState;
 import com.finguard.payment.PaymentStateMachine;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigInteger;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class ChainSettlementService {
+
+    private static final Logger log = LoggerFactory.getLogger(ChainSettlementService.class);
 
     private final PaymentRepository paymentRepository;
     private final PaymentStateMachine stateMachine;
@@ -63,6 +68,7 @@ public class ChainSettlementService {
             UsdcTransaction txRecord = allocateUsdc(paymentId);
             dispatchToBlockchain(paymentId, txRecord.getId());
         } catch (Exception e) {
+            log.error("[ChainSettlement] Settlement failed for payment {} — {}", paymentId, e.getMessage(), e);
             markFailed(paymentId, e.getMessage());
         }
     }
@@ -149,10 +155,21 @@ public class ChainSettlementService {
         dispatchToBlockchain(paymentId, tx.getId());
     }
 
+    // All states from which a failure can originate — including PAID (failed before allocateUsdc
+    // completed) and CONVERTING (failed mid-allocation), not just the later blockchain states.
+    private static final Set<PaymentState> FAILABLE_STATES = Set.of(
+        PaymentState.PAID,
+        PaymentState.CONVERTING,
+        PaymentState.USDC_ALLOCATED,
+        PaymentState.CHAIN_SUBMITTED
+    );
+
     @Transactional
     public void markFailed(UUID paymentId, String reason) {
         paymentRepository.findById(paymentId).ifPresent(p -> {
-            if (p.getStatus() == PaymentState.USDC_ALLOCATED || p.getStatus() == PaymentState.CHAIN_SUBMITTED) {
+            if (FAILABLE_STATES.contains(p.getStatus())) {
+                log.warn("[ChainSettlement] Marking payment {} as CHAIN_FAILED (was {}): {}",
+                    paymentId, p.getStatus(), reason);
                 p.setStatus(PaymentState.CHAIN_FAILED);
                 paymentRepository.save(p);
             }
