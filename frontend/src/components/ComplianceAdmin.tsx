@@ -186,6 +186,34 @@ export function ComplianceAdmin({ onCaseUpdated }: Props) {
                   )}
                 </div>
               ))}
+              {selectedCase.case?.decision_reason && (() => {
+                try {
+                  const bundle = JSON.parse(selectedCase.case.decision_reason);
+                  return (
+                    <div style={{ marginTop: 10, padding: 10, backgroundColor: '#ffffff', borderRadius: 8, border: '1px solid var(--border)', fontSize: 12 }}>
+                      <div style={{ fontWeight: 700, marginBottom: 4 }}>Triangulated KYC & Biometric Summary</div>
+                      <div>
+                        Name: <strong>{bundle.nameConsistent ? 'PASS' : 'MISMATCH'}</strong> ·
+                        DOB: <strong>{bundle.dobConsistent ? 'PASS' : 'MISMATCH'}</strong> ·
+                        Address: <strong>{bundle.addressConsistent ? 'PASS' : 'REVIEW'}</strong> ·
+                        Faces: <strong>{bundle.allFacesMatched ? 'MATCHED' : 'FAILED'}</strong>
+                      </div>
+                      {bundle.faceSimilarityByDoc && (
+                        <div style={{ marginTop: 4 }}>
+                          Face Similarities: {Object.entries(bundle.faceSimilarityByDoc).map(([k, v]: any) => `${k}: ${(Number(v) * 100).toFixed(1)}%`).join(' | ')}
+                        </div>
+                      )}
+                      {Array.isArray(bundle.reasonCodes) && bundle.reasonCodes.length > 0 && (
+                        <div style={{ marginTop: 4, color: '#991b1b' }}>
+                          Reason Codes: {bundle.reasonCodes.join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  );
+                } catch {
+                  return <div style={{ marginTop: 8, fontSize: 12 }}>Reason: {selectedCase.case.decision_reason}</div>;
+                }
+              })()}
             </div>
           )}
         </div>

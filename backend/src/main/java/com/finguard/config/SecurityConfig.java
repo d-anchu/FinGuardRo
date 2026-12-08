@@ -46,6 +46,9 @@ public class SecurityConfig {
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                // Temporarily permit all requests until Supabase authentication/authorization is added
+                .anyRequest().permitAll()
+                /*
                 .requestMatchers(
                     "/api/fx/**",
                     "/api/mockpay/**",
@@ -58,6 +61,7 @@ public class SecurityConfig {
                 ).permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .anyRequest().authenticated()
+                */
             );
 
         // In mockkyc dev mode, supply a default demo user UUID when no JWT token is sent
@@ -100,6 +104,7 @@ public class SecurityConfig {
                 .toList()
         );
         patterns.add("http://localhost:5173");
+        patterns.add("http://localhost:*");
         patterns.add("http://127.0.0.1:5173");
         patterns.add("http://*:5173");
         config.setAllowedOriginPatterns(patterns);

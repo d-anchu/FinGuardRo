@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { KycStatusResponse } from '../types';
+import { TriangulatedKycPortal } from './TriangulatedKycPortal';
 
 interface Props {
   userId: string;
@@ -237,6 +238,10 @@ export function KycPortal({ userId, kycStatus, onRefresh, onGoToSend }: Props) {
           ))}
         </div>
       )}
+
+      <div style={{ marginTop: 16, borderTop: '1px solid var(--border)', paddingTop: 16 }}>
+        <TriangulatedKycPortal userId={userId} />
+      </div>
     </div>
   );
 }

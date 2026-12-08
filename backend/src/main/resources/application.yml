@@ -24,7 +24,7 @@ finguard:
   compliance:
     storage-key: ${KYC_STORAGE_KEY:}            # base64, 32 bytes: openssl rand -base64 32
     storage-dir: ${KYC_STORAGE_DIR:./data/kyc-docs}
-    tessdata-path: ${TESSDATA_PATH:}            # folder containing eng.traineddata
+    tessdata-path: ${TESSDATA_PATH:C:/Program Files/Tesseract-OCR/tessdata}            # folder containing eng.traineddata
     ocr-language: eng
     ocr-min-confidence: 65
     auto-approve-max-risk: LOW                  # LOW | MEDIUM: highest risk that may be approved without a human
@@ -34,3 +34,5 @@ finguard:
     aml-strong-threshold: 0.93
     rescreen-cron: "0 0 2 * * *"
     seed-sample-watchlist: false
+  ocr:
+    bundle-url: ${OCR_BUNDLE_URL:http://ocr-service:8001/kyc/verify-bundle}
