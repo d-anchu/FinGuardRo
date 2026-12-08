@@ -11,16 +11,5 @@ services:
     volumes:
       - finguard_pgdata:/var/lib/postgresql/data
 
-  ocr-service:
-    build: ./ocr-service
-    container_name: finguard-ocr
-    ports:
-      - "8001:8001"
-    volumes:
-      - hf_cache:/root/.cache/huggingface
-      - insightface_cache:/root/.insightface
-
 volumes:
   finguard_pgdata:
-  hf_cache:
-  insightface_cache:
